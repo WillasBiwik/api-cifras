@@ -1,81 +1,30 @@
-# 🎸 API Cifras
+# API Cifras — Meu Repertório (instalação de teste privada)
 
-Uma API robusta desenvolvida em Python para realizar web scraping de cifras musicais. O projeto permite extrair letras e acordes de forma estruturada, facilitando a integração com outros aplicativos de música ou estudos musicais.
+Fork adaptado do projeto comunitário de mmiiranda. Não é uma API oficial do Cifra Club. Os contratos GET /artist/<slug> e GET /cifra?url=... permanecem compatíveis com o APK Meu Repertório 3.1.
 
----
+## Render
 
-## 🚀 Tecnologias e Ferramentas
+- Language: Python 3
+- Build: pip install -r requirements.txt
+- Start: gunicorn --workers 1 --threads 2 --timeout 45 --bind 0.0.0.0:$PORT app:app
+- Health Check Path: /health
+- Compute: Free para teste
+- Environment Variable CIFRA_API_TOKEN: use Generate; configure uma chave aleatória de 32–256 caracteres. Nunca publique ou faça commit da chave. A chave precisa ser configurada no APK 3.1 (chave própria do servidor, não Jam Jam ou AudD).
 
-* **Linguagem:** Python 3.9+
-* **Web Framework:** Flask
-* **Scraping:** BeautifulSoup4 / Requests
-* **Containerização:** Docker & Docker Compose
-* **Automação:** Makefile
+GET /health não exige autenticação e mostra o estado e o modo. Todas as rotas de consulta exigem Authorization: Bearer <chave> e limitam as consultas autenticadas a 20 por minuto em um worker único. Sem configuração válida de chave, as consultas falham com 503. Debug e CORS foram desabilitados. O servidor não recebe áudio e não guarda repertórios.
 
----
+## Teste demonstrativo (padrão)
 
-## 🛠️ Como Executar o Projeto
+O modo padrão é demo, sem consultas a qualquer site musical. No APK escolha API Cifras, artista "Meu Repertório", título "Canção de teste". A cifra original de demonstração é marcada demo=true, e o APK não apresenta o endereço interno ilustrativo da rota como fonte real. O endpoint /health deve mostrar mode=demo. O teste comprova conectividade e importação, não acesso ao catálogo do Cifra Club.
 
-Você pode subir o ambiente de três maneiras diferentes:
+## Consulta real (somente após permissão)
 
-### 1. Via Docker (Recomendado)
-Para rodar a aplicação isolada em um container:
-```bash
-docker-compose up --build
-```
+O administrador pode ativar a consulta por página específica autorizada com CIFRA_LIVE_ENABLED=1 e CIFRA_ALLOWED_SONGS contendo os caminhos exatos artista/musica separados por vírgulas. Não habilite sem autorização para obtenção e guarda do conteúdo. Sem caminhos autorizados, nenhuma música real é consultada. As páginas listadas são derivadas da allowlist, não do catálogo completo. O servidor constrói um URL HTTPS fixo para cada caminho permitido, não segue redirecionamentos, impõe limites de bytes e tempo, e retorna status de bloqueio sem tentar contorná-lo. A extração continua experimental, limitada ao texto de <pre>; não garante metadados nem cifras quando o site alterar a estrutura.
 
-### 2. Via Makefile
+O scraper.py original fica no fork como referência histórica; não é carregado pelo app.py protegido. Não o execute/importe como serviço público.
 
-Se você estiver em um ambiente Unix, utilize os atalhos do Makefile:
-```bash
-make install  # Para instalar as dependências locais
-make run      # Para executar o servidor Flask
-```
+## Teste local
 
-### 3. Instalação Manual
-```bash
-# Criar e ativar ambiente virtual
-python -m venv venv
-source venv/bin/activate  # No Windows use: venv\Scripts\activate
+python -m unittest -v test_security
 
-# Instalar dependências
-pip install -r requirements.txt
-
-# Executar aplicação
-python app.py
-```
-
----
-## 📂 Organização do Repositório
-
-* **`app.py`**: Ponto de entrada da API Flask. Gerencia as rotas, o logging de requisições e a configuração de CORS.
-* **`scraper.py`**: Contém a lógica de extração de dados do Cifra Club, como a listagem de músicas e a raspagem da cifra completa.
-* **`Dockerfile` & `docker-compose.yml`**: Define o ambiente containerizado para garantir que a API rode em qualquer máquina (atualmente configurada na porta `3000`).
-* **`Makefile`**: Atalhos para simplificar comandos frequentes (`install`, `run`).
-* **`requirements.txt`**: Dependências do projeto (Flask, flask-cors, beautifulsoup4, requests).
-
----
-
-## 📡 Endpoints da API
-
-Abaixo estão os endpoints reais configurados nesta API:
-
-| Método | Endpoint | Descrição | Parâmetros |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/artist/<slug>` | Retorna a lista de músicas de um artista. | `artist_slug` (ex: `queen`) |
-| `GET` | `/cifra` | Retorna a cifra completa de uma música. | `url` (URL do Cifra Club) |
-| `GET` | `/artist/<slug>/songs` | Lista músicas com opção de preview da cifra. | `limit` (int), `with_cifra` (bool) |
-
-### 💡 Exemplos de Uso
-
-**Buscar músicas de um artista:**
-`GET http://localhost:3000/artist/pericles`
-
-**Buscar cifra específica:**
-`GET http://localhost:3000/cifra?url=https://www.cifraclub.com.br/pericles/ate-que-durou/`
-
----
-
-## 📝 Licença
-
-Este projeto está sob a licença MIT. Sinta-se à vontade para usar e estudar.
+O arquivo de teste usa chaves fictícias e respostas simuladas exclusivamente. Nunca usa o catálogo real.
