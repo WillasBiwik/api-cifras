@@ -1,5 +1,6 @@
 """Private, authenticated Meu Repertório fork. REST routes remain compatible with API Cifras."""
 import os
+import json
 import re
 import secrets
 import time
@@ -155,6 +156,88 @@ def cifra():
         code = status if status in (403,404,429) else 502
         return error("Fonte não retornou cifra autorizada.", code)
     return jsonify(success=True, demo=False, url=canonical_url(path), cifra=text)
+
+
+# Discover reference pages only. Never fetch the result page in this route.
+SERPER_ENDPOINT = "https://google.serper.dev/search"
+SEARCH_HOSTS = {
+    "cifraclub.com.br": "Cifra Club", "www.cifraclub.com.br": "Cifra Club",
+    "cifra.com.br": "Cifra.com.br", "www.cifra.com.br": "Cifra.com.br",
+    "chordify.net": "Chordify", "www.chordify.net": "Chordify",
+    "tabs.ultimate-guitar.com": "Ultimate Guitar",
+    "acordesweb.com": "AcordesWeb", "www.acordesweb.com": "AcordesWeb",
+}
+def search_term(value):
+    if not value or len(value) > 300:
+        return ""
+    # No user-supplied query operators; only names are sent.
+    return " ".join("".join(c if c.isalnum() else " " for c in value).split())[:180]
+
+def search_candidate(item):
+    if not isinstance(item, dict):
+        return None
+    link, title = item.get("link"), item.get("title")
+    if not isinstance(link,str) or not isinstance(title,str) or not title.strip() or len(link)>1500:
+        return None
+    if any(ord(c)<32 for c in link):
+        return None
+    try:
+        u = urlsplit(link)
+        if u.scheme != "https" or u.netloc.lower() not in SEARCH_HOSTS or not u.path.startswith("/") or u.path == "/":
+            return None
+        # Remove tracking parameters and fragments. No third-party links are followed.
+        url = "https://" + u.netloc.lower() + u.path
+        path = parse_song_url(url)
+        if SEARCH_HOSTS[u.netloc.lower()] == "Cifra Club" and not path:
+            return None
+        permitted = mode()=="live" and path is not None and path in catalog()
+        return {"title":title.strip()[:250], "url":url, "source":SEARCH_HOSTS[u.netloc.lower()], "can_import":permitted}
+    except ValueError:
+        return None
+
+@app.get("/search/status")
+def search_status():
+    return jsonify(provider="serper", configured=bool(os.getenv("SERPER_API_KEY","").strip()))
+
+@app.get("/search")
+def web_search():
+    title = search_term(request.args.get("title",""))
+    artist_name = search_term(request.args.get("artist",""))
+    if not title or not artist_name:
+        return error("Informe título e artista.", 400)
+    key = os.getenv("SERPER_API_KEY","").strip()
+    if not key:
+        return error("Serper não configurada no servidor.", 503)
+    query = title + " " + artist_name + " cifra violão"
+    try:
+        with requests.post(SERPER_ENDPOINT, headers={"X-API-KEY":key,"Content-Type":"application/json"},
+            json={"q":query,"gl":"br","hl":"pt-br","num":10}, timeout=(5,12),allow_redirects=False,stream=True) as resp:
+            if resp.status_code in (401,403):
+                return error("Chave Serper recusada. Confira o servidor.", 424)
+            if resp.status_code in (402,429):
+                return error("Cota ou limite Serper atingido.", 429)
+            if resp.status_code != 200:
+                return error("Serviço de pesquisa indisponível.", 502)
+            raw = bytearray()
+            started = time.monotonic()
+            for chunk in resp.iter_content(chunk_size=16384):
+                raw.extend(chunk)
+                if len(raw)>512*1024 or time.monotonic()-started>15:
+                    return error("Resposta de pesquisa excedeu o limite.", 502)
+        payload = json.loads(raw)
+        organic = payload.get("organic", []) if isinstance(payload,dict) else None
+        if not isinstance(organic,list):
+            return error("Resposta de pesquisa inválida.",502)
+        results=[]; seen=set()
+        for item in organic[:20]:
+            candidate=search_candidate(item)
+            if candidate and candidate["url"] not in seen:
+                seen.add(candidate["url"]);results.append(candidate)
+                if len(results)>=8:
+                    break
+        return jsonify(success=True,provider="serper",results=results)
+    except (requests.RequestException,ValueError,TypeError):
+        return error("Falha ao consultar a pesquisa.",502)
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=3000, debug=False)
