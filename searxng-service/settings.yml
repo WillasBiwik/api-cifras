@@ -1,0 +1,24 @@
+use_default_settings:
+  engines:
+    keep_only:
+      - brave
+      - duckduckgo
+      - bing
+      - google
+general:
+  instance_name: "Meu Repertório"
+  debug: false
+search:
+  safe_search: 1
+  default_lang: "pt-BR"
+  formats:
+    - html
+    - json
+server:
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: "GET"
+outgoing:
+  request_timeout: 5.0
+  max_request_timeout: 9.0
