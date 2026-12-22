@@ -18,10 +18,12 @@ HOST = "www.cifraclub.com.br"
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,119}")
 PATH = re.compile(r"/([a-z0-9][a-z0-9-]{0,119})/([a-z0-9][a-z0-9-]{0,119})/?")
 DEMO_PATH = "meu-repertorio/cancao-de-teste"
-DEMO = """Tom: C
-Capotraste: 2
+DEMO_HTML = """<!doctype html><html lang="pt-BR"><head>
+<title>Canção de teste (original)</title></head><body>
+<nav>Meu Repertório</nav><h1>Canção de teste</h1>
+<pre>Tom: C<br>Capotraste: 2
 [Intro]
-C G Am F
+<b>C</b> <b>G</b> <b>Am</b> <b>F</b>
 [Verso]
 C                  G
 Meu violão encontra um caminho
@@ -29,7 +31,9 @@ Am                    F
 Cada acorde desenha um destino
 [Solo]
 e|--0-3-5--|
-B|---------|"""
+B|---------|</pre>
+<footer>Exemplo original de extração; não corresponde a uma música publicada.</footer>
+</body></html>"""
 calls = deque()
 lock = Lock()
 
@@ -114,6 +118,40 @@ def artist(artist_slug):
             items.append({"name": title, "url": canonical_url(path), "artist": a})
     return jsonify(artist=pretty(artist_slug), count=len(items), songs=items, demo=mode()=="demo")
 
+def extract_cifra_html(raw):
+    """Parse only preformatted blocks; preserve chord spacing and line breaks.
+    This function does not contact the network or render the HTML."""
+    if not raw or len(raw) > 2 * 1024 * 1024:
+        return None
+    soup = BeautifulSoup(raw, "html.parser")
+    for tag in soup.find_all(["script", "style", "iframe", "object", "template", "noscript"]):
+        tag.decompose()
+    parts = []
+    for block in soup.find_all(["pre", "textarea"]):
+        for br in block.find_all("br"):
+            br.replace_with("\n")
+        value = block.get_text().replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
+        # Chord-only rows, inline ChordPro, or tablature rows.
+        chord = r"[A-G](?:#|b)?(?:m|maj|min|sus|add|dim|aug)?[0-9]*(?:/[A-G](?:#|b)?)?"
+        musical = any(re.fullmatch(r"\s*"+chord+r"(?:\s+"+chord+r")+\s*", line)
+                      or re.search(r"\["+chord+r"\]",line)
+                      or re.match(r"\s*[eEABDG][|][-0-9hpb/\\x~ ]{2,}",line)
+                      for line in value.splitlines())
+        if value.strip() and musical:
+            parts.append(value.strip("\r\n"))
+    if not parts:
+        return None
+    result = "\n\n".join(parts)
+    return result if len(result) <= 500000 else None
+
+@app.get("/extract/demo")
+def extract_demo():
+    text = extract_cifra_html(DEMO_HTML)
+    if not text:
+        return error("Falha ao extrair a demonstração original.", 500)
+    return jsonify(success=True, demo=True, title="Canção de teste (demonstração)",
+                   artist="Meu Repertório", cifra=text, extractor="html-pre")
+
 def fetch_authorized_song(path):
     """Only exact configured HTTPS paths, never caller-provided netloc or redirects."""
     started = time.monotonic()
@@ -130,14 +168,9 @@ def fetch_authorized_song(path):
                 body.extend(chunk)
                 if len(body) > 2 * 1024 * 1024 or time.monotonic() - started > 15:
                     return None, 502
-    soup = BeautifulSoup(body, "html.parser")
-    pre = soup.find("pre")
-    if not pre:
-        return None, 404
-    text = pre.get_text().strip()
-    if not text or len(text) > 500000:
-        return None, 404
-    return text, 200
+    text = extract_cifra_html(body)
+    return (text, 200) if text else (None, 404)
+
 
 @app.get("/cifra")
 def cifra():
@@ -147,7 +180,7 @@ def cifra():
     if path not in catalog():
         return error("Música fora do catálogo autorizado para este teste.", 404)
     if mode() == "demo":
-        return jsonify(success=True, demo=True, title="Canção de teste (demonstração)", artist="Meu Repertório", cifra=DEMO)
+        return extract_demo()
     try:
         text, status = fetch_authorized_song(path)
     except requests.RequestException:
