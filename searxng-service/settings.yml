@@ -22,3 +22,12 @@ server:
 outgoing:
   request_timeout: 5.0
   max_request_timeout: 9.0
+engines:
+  - name: brave
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: google
+    disabled: false
+  - name: duckduckgo
+    disabled: false
