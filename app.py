@@ -197,18 +197,14 @@ def search_candidate(item):
 
 @app.get("/search/status")
 def search_status():
-    return jsonify(provider="serper", configured=bool(os.getenv("SERPER_API_KEY","").strip()))
+    return jsonify(provider="serper", configured=bool(os.getenv("SERPER_API_KEY","").strip()),
+                   searxng_configured=searx_configured(),
+                   fallback=searx_configured())
 
-@app.get("/search")
-def web_search():
-    title = search_term(request.args.get("title",""))
-    artist_name = search_term(request.args.get("artist",""))
-    if not title or not artist_name:
-        return error("Informe título e artista.", 400)
+def search_serper(query):
     key = os.getenv("SERPER_API_KEY","").strip()
     if not key:
         return error("Serper não configurada no servidor.", 503)
-    query = title + " " + artist_name + " cifra violão"
     try:
         with requests.post(SERPER_ENDPOINT, headers={"X-API-KEY":key,"Content-Type":"application/json"},
             json={"q":query,"gl":"br","hl":"pt-br","num":10}, timeout=(5,12),allow_redirects=False,stream=True) as resp:
@@ -238,6 +234,65 @@ def web_search():
         return jsonify(success=True,provider="serper",results=results)
     except (requests.RequestException,ValueError,TypeError):
         return error("Falha ao consultar a pesquisa.",502)
+
+# Optional, private SearXNG discovery. Never follow redirects or fetch result pages.
+SEARXNG_ENDPOINT = "https://meu-repertorio-searxng.onrender.com/search"
+def searx_configured():
+    return len(os.getenv("SEARXNG_TOKEN", "").strip()) >= 32
+
+def search_searxng(query):
+    key = os.getenv("SEARXNG_TOKEN", "").strip()
+    if not searx_configured():
+        return error("SearXNG não configurado no servidor.", 503)
+    try:
+        with requests.get(SEARXNG_ENDPOINT, headers={"Authorization":"Bearer "+key},
+                          params={"q":query}, timeout=(5,18), allow_redirects=False,stream=True) as resp:
+            if resp.status_code != 200:
+                return error("SearXNG temporariamente indisponível.",502)
+            raw=bytearray()
+            started=time.monotonic()
+            for chunk in resp.iter_content(chunk_size=16384):
+                raw.extend(chunk)
+                if len(raw)>512*1024 or time.monotonic()-started>15:
+                    return error("Resposta de pesquisa excedeu o limite.",502)
+        payload=json.loads(raw)
+        rows=payload.get("results", []) if isinstance(payload,dict) else None
+        if not isinstance(rows,list):
+            return error("Resposta de pesquisa inválida.",502)
+        results=[]; seen=set()
+        for item in rows[:30]:
+            candidate=search_candidate(item)
+            if candidate and candidate["url"] not in seen:
+                seen.add(candidate["url"]); results.append(candidate)
+                if len(results)>=8:
+                    break
+        return jsonify(success=True,provider="searxng",results=results)
+    except (requests.RequestException, ValueError, TypeError):
+        return error("Falha ao consultar SearXNG.",502)
+
+@app.get("/search")
+def web_search():
+    title = search_term(request.args.get("title",""))
+    artist_name = search_term(request.args.get("artist",""))
+    if not title or not artist_name:
+        return error("Informe título e artista.", 400)
+    query = title + " " + artist_name + " cifra violão"
+    provider = request.args.get("provider", "auto")
+    if provider == "searxng":
+        return search_searxng(query)
+    if provider not in ("auto", "serper"):
+        return error("Provedor de pesquisa inválido.",400)
+    primary = search_serper(query)
+    if provider == "serper" or not searx_configured():
+        return primary
+    # Preserve working Serper results and error details. Only use the second
+    # search if the primary is unavailable or has no permitted references.
+    if not isinstance(primary,tuple) and primary.get_json().get("results"):
+        return primary
+    fallback=search_searxng(query)
+    if not isinstance(fallback,tuple) and fallback.get_json().get("results"):
+        return fallback
+    return primary
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=3000, debug=False)
