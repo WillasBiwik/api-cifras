@@ -31,4 +31,44 @@ class SearchTest(unittest.TestCase):
         with patch("app.requests.post") as post:
             post.return_value.__enter__.return_value=response
             self.assertEqual(self.client.get("/search?title=A&artist=B",headers=A).status_code,429)
+    def test_searxng_explicit_and_filtered(self):
+        with patch.dict(os.environ,{"SEARXNG_TOKEN":"s"*48}), patch("app.requests.get") as get, patch("app.requests.post") as post:
+            response=MagicMock();response.status_code=200
+            response.iter_content.return_value=[json.dumps({"results":[
+                {"title":"Allowed","link":"https://www.cifraclub.com.br/projeto/teste/"},
+                {"title":"Invalid","link":"http:///url?q=bad"},
+                {"title":"Unrelated","link":"https://example.com/song"}
+            ]}).encode()]
+            get.return_value.__enter__.return_value=response
+            r=self.client.get("/search?title=A&artist=B&provider=searxng",headers=A)
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.json["provider"],"searxng")
+            self.assertEqual(len(r.json["results"]),1)
+            self.assertFalse(r.json["results"][0]["can_import"])
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+            post.assert_not_called()
+    def test_auto_fallback_and_preserve_primary(self):
+        with patch.dict(os.environ,{"SEARXNG_TOKEN":"s"*48}),patch("app.requests.get") as get, patch("app.requests.post") as post:
+            response=MagicMock();response.status_code=200
+            response.iter_content.return_value=[json.dumps({"results":[{"title":"Allowed","link":"https://www.cifraclub.com.br/projeto/teste/"}]}).encode()]
+            get.return_value.__enter__.return_value=response
+            primary=MagicMock();primary.status_code=429
+            post.return_value.__enter__.return_value=primary
+            r=self.client.get("/search?title=A&artist=B",headers=A)
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.json["provider"],"searxng")
+            self.assertEqual(get.call_count,1)
+            primary.status_code=200
+            primary.iter_content.return_value=[json.dumps({"organic":[{"title":"Allowed","link":"https://www.cifraclub.com.br/projeto/teste/"}]}).encode()]
+            r=self.client.get("/search?title=A&artist=B",headers=A)
+            self.assertEqual(r.json["provider"],"serper")
+            self.assertEqual(get.call_count,1)
+    def test_auto_fallback_no_results_keeps_original_quota_error(self):
+        with patch.dict(os.environ,{"SEARXNG_TOKEN":"s"*48}),patch("app.requests.get") as get,patch("app.requests.post") as post:
+            response=MagicMock();response.status_code=200
+            response.iter_content.return_value=[b'{"results":[]}']
+            get.return_value.__enter__.return_value=response
+            primary=MagicMock();primary.status_code=429
+            post.return_value.__enter__.return_value=primary
+            self.assertEqual(self.client.get("/search?title=A&artist=B",headers=A).status_code,429)
 if __name__=="__main__":unittest.main()
