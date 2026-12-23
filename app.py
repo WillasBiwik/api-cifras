@@ -196,6 +196,8 @@ SERPER_ENDPOINT = "https://google.serper.dev/search"
 SEARCH_HOSTS = {
     "cifraclub.com.br": "Cifra Club", "www.cifraclub.com.br": "Cifra Club",
     "cifra.com.br": "Cifra.com.br", "www.cifra.com.br": "Cifra.com.br",
+    "cifras.com.br": "Cifras.com.br", "www.cifras.com.br": "Cifras.com.br",
+    "vagalume.com.br": "Vagalume", "www.vagalume.com.br": "Vagalume",
     "chordify.net": "Chordify", "www.chordify.net": "Chordify",
     "tabs.ultimate-guitar.com": "Ultimate Guitar",
     "acordesweb.com": "AcordesWeb", "www.acordesweb.com": "AcordesWeb",
@@ -221,7 +223,12 @@ def search_candidate(item):
         # Remove tracking parameters and fragments. No third-party links are followed.
         url = "https://" + u.netloc.lower() + u.path
         path = parse_song_url(url)
-        if SEARCH_HOSTS[u.netloc.lower()] == "Cifra Club" and not path:
+        source=SEARCH_HOSTS[u.netloc.lower()]
+        if source == "Cifra Club" and not path:
+            return None
+        if source == "Cifras.com.br" and not re.fullmatch(r"/cifra/[^/]+/[^/]+/?",u.path):
+            return None
+        if source == "Vagalume" and not re.fullmatch(r"/[^/]+/[^/]+-cifrada\.html",u.path):
             return None
         permitted = mode()=="live" and path is not None and path in catalog()
         return {"title":title.strip()[:250], "url":url, "source":SEARCH_HOSTS[u.netloc.lower()], "can_import":permitted}
@@ -305,14 +312,21 @@ def search_searxng(query):
 
 @app.get("/search")
 def web_search():
-    title = search_term(request.args.get("title",""))
-    artist_name = search_term(request.args.get("artist",""))
+    raw_title=request.args.get("title","")
+    clean_title=re.sub(r"\s*(?:\((?:ao vivo|live|acústico|acustico|b[oô]nus track|remaster(?:ed)?(?: \d{4})?)\)|[-–—]\s*(?:ao vivo|live|acústico|acustico|remaster(?:ed)?(?: \d{4})?))\s*$","",raw_title,flags=re.I)
+    title = search_term(clean_title)
+    artist_name = search_term(request.args.get("artist","").replace("&"," e ").replace("+"," e "))
     if not title or not artist_name:
         return error("Informe título e artista.", 400)
-    query = title + " " + artist_name + " cifra violão"
+    query = title + " " + artist_name + " cifra"
     provider = request.args.get("provider", "auto")
     if provider == "searxng":
-        return search_searxng(query)
+        primary=search_searxng(query)
+        if not isinstance(primary,tuple) and not primary.get_json().get("results"):
+            fallback=search_searxng(title+" "+artist_name+" cifraclub")
+            if not isinstance(fallback,tuple) and fallback.get_json().get("results"):
+                return fallback
+        return primary
     if provider not in ("auto", "serper"):
         return error("Provedor de pesquisa inválido.",400)
     primary = search_serper(query)
