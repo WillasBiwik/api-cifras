@@ -103,7 +103,7 @@ def security_headers(response):
 @app.get("/")
 @app.get("/health")
 def health():
-    return jsonify(status="healthy", service="Meu Repertório", mode=mode())
+    return jsonify(status="healthy", service="Meu Repertório", mode=mode(), search_version="4.2")
 
 @app.get("/artist/<artist_slug>")
 @app.get("/artist/<artist_slug>/songs")
@@ -201,6 +201,7 @@ SEARCH_HOSTS = {
     "chordify.net": "Chordify", "www.chordify.net": "Chordify",
     "tabs.ultimate-guitar.com": "Ultimate Guitar",
     "acordesweb.com": "AcordesWeb", "www.acordesweb.com": "AcordesWeb",
+    "cifralize.com.br": "Cifralize", "www.cifralize.com.br": "Cifralize",
 }
 def search_term(value):
     if not value or len(value) > 300:
@@ -224,6 +225,10 @@ def search_candidate(item):
         url = "https://" + u.netloc.lower() + u.path
         path = parse_song_url(url)
         source=SEARCH_HOSTS[u.netloc.lower()]
+        if source == "Cifralize" and not PATH.fullmatch(u.path):
+            return None
+        if source == "Cifralize" and u.path.split("/")[1] in {"c", "blog", "api", "embed", "docs", "search", "playlist", "playlists", "admin"}:
+            return None
         if source == "Cifra Club" and not path:
             return None
         if source == "Cifras.com.br" and not re.fullmatch(r"/cifra/[^/]+/[^/]+/?",u.path):
@@ -315,15 +320,17 @@ def web_search():
     raw_title=request.args.get("title","")
     clean_title=re.sub(r"\s*(?:\((?:ao vivo|live|acústico|acustico|b[oô]nus track|remaster(?:ed)?(?: \d{4})?)\)|[-–—]\s*(?:ao vivo|live|acústico|acustico|remaster(?:ed)?(?: \d{4})?))\s*$","",raw_title,flags=re.I)
     title = search_term(clean_title)
-    artist_name = search_term(request.args.get("artist","").replace("&"," e ").replace("+"," e "))
-    if not title or not artist_name:
+    raw_artist=request.args.get("artist","")
+    any_artist=raw_artist == "__any_artist__"
+    artist_name = "" if any_artist else search_term(raw_artist.replace("&"," e ").replace("+"," e "))
+    if not title or (not artist_name and not any_artist):
         return error("Informe título e artista.", 400)
-    query = title + " " + artist_name + " cifra"
+    query = " ".join(x for x in (title, artist_name, "cifra violão" if any_artist else "cifra") if x)
     provider = request.args.get("provider", "auto")
     if provider == "searxng":
         primary=search_searxng(query)
         if not isinstance(primary,tuple) and not primary.get_json().get("results"):
-            fallback=search_searxng(title+" "+artist_name+" cifraclub")
+            fallback=search_searxng(" ".join(x for x in (title,artist_name,"cifraclub") if x))
             if not isinstance(fallback,tuple) and fallback.get_json().get("results"):
                 return fallback
         return primary
